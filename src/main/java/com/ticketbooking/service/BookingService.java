@@ -77,7 +77,7 @@ public class BookingService {
        //mark seat as booked
        seat.setBooked(true);
 
-       // atomatically decrement available seats
+       // automatically decrement available seats
 
        int updatedRows = eventRepository.decrementAvailableSeats(request.getEventId());
 
@@ -92,7 +92,7 @@ public class BookingService {
         booking.setEvent(event);
         booking.setSeat(seat);
         booking.setStatus("PENDING");
-
+// dada la kalala nahi 
         // Save changes
         seatRepository.save(seat);
         eventRepository.save(event);
@@ -109,7 +109,7 @@ public class BookingService {
                                 request.getToken());
                     }
                 });
-
+      // anup kaka referred transition outbox by kafka
         return savedBooking;
     }
 
@@ -136,6 +136,7 @@ public class BookingService {
         if ("CANCELLED".equals(booking.getStatus())) {
             throw new RuntimeException("Booking is already cancelled");
         }
+        
 
         // Make seat available again
         seat.setBooked(false);

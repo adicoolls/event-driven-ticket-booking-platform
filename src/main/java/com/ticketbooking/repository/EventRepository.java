@@ -6,7 +6,7 @@ import com.ticketbooking.entity.Event;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.repository.query.Param;
 import org.springframework.data.jpa.repository.Query;
-import java.util.List;
+//import java.util.List;
 
 
 
@@ -19,3 +19,4 @@ public interface EventRepository extends JpaRepository<Event,Long> {
              AND e.availableSeats > 0
             """)int decrementAvailableSeats( @Param("eventId") Long eventId);
 }
+// parat baghu

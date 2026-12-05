@@ -16,13 +16,15 @@ public class PaymentService {
     private final PaymentRepository paymentRepository;
     private final PaymentGatewayClient paymentGatewayClient;
     private final BookingService bookingService;
-
+    private final RefundService refundService;
     public PaymentService(PaymentRepository paymentRepository,
             PaymentGatewayClient paymentGatewayClient,
-            BookingService bookingService) {
+            BookingService bookingService,
+        RefundService refundService) {
         this.paymentRepository = paymentRepository;
         this.paymentGatewayClient = paymentGatewayClient;
         this.bookingService = bookingService;
+        this.refundService = refundService;
     }
 
     public Payment createPayment(Payment payment) {
@@ -83,13 +85,30 @@ public class PaymentService {
         // update The local status based on the verified response
 
         String gatewayStatus = response.getStatus();
-        if("SUCCESS".equalsIgnoreCase(gatewayStatus)){
-            payment.setStatus(PaymentStatus.SUCCESS);
+       if("SUCCESS".equalsIgnoreCase(gatewayStatus)){
+           payment.setStatus(PaymentStatus.SUCCESS);
 
-            if("PENDING".equals(payment.getBooking().getStatus())){
-                bookingService.confirmPendingBooking(payment.getBooking().getId());
-            }
-        }
+           //case 1: booking is still pending
+           if("PENDING".equals(payment.getBooking().getStatus())){
+              bookingService.confirmPendingBooking(payment.getBooking().getId());
+           }
+
+           //Case 2: booking was already cancelled
+           else if("CANCELLED".equals(payment.getBooking().getStatus())){
+            payment = paymentRepository.save(payment);
+              refundService.initiateRefund(payment);
+
+              return payment;
+           }
+
+           // case 3: booking has an unexpected status
+           else if(!"CONFIRMED".equals(payment.getBooking().getStatus())){
+                throw new IllegalStateException(
+                    "Unexpected booking status:" + 
+                    payment.getBooking().getStatus()
+                );
+           }
+       }
         else if("FAILED".equalsIgnoreCase(gatewayStatus)){
             payment.setStatus(PaymentStatus.FAILED);
 

@@ -28,6 +28,10 @@ public class Payment {
     private PaymentStatus status;
 
     private String gatewayPaymentId;
+
+    @Column(name = "idempotency_key", length = 100)
+    private String idempotencyKey;
+
     private Instant createdAt;
     private Instant updatedAt;
 
@@ -86,6 +90,14 @@ public class Payment {
     public void setGatewayPaymentId(String gatewayPaymentId) {
         this.gatewayPaymentId = gatewayPaymentId;
     }
+
+      public String getIdempotencyKey(){
+        return idempotencyKey;
+      }
+     
+      public void setIdempotencyKey( String idempotencyKey){
+        this.idempotencyKey = idempotencyKey;
+      }
 
     public Instant getCreatedAt() {
         return createdAt;
