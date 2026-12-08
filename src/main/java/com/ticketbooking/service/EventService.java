@@ -3,7 +3,7 @@ import com.ticketbooking.entity.Event;
 import com.ticketbooking.repository.BookingRepository;
 import com.ticketbooking.repository.EventRepository;
 import org.springframework.stereotype.Service;
-
+import com.ticketbooking.dto.CreateEventRequest;
 import java.util.List;
 @Service
 public class EventService {
@@ -15,7 +15,13 @@ public class EventService {
         this.bookingRepository = bookingRepository;
     }
 
-    public Event createEvent(Event event){
+    public Event createEvent(CreateEventRequest request){
+       Event event = new Event(
+        request.getName(),
+        request.getLocation(),
+        request.getAvailableSeats()
+       );
+
         return eventRepository.save(event);
     }
 
