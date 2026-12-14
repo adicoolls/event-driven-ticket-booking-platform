@@ -11,7 +11,8 @@ public class IdempotencyService {
         this.paymentRepository = paymentRepository;
     }
 
-    public Optional<Payment> findExistingPayment(String idempotencyKey){
-        return paymentRepository.findByIdempotencyKey(idempotencyKey);
+    // NEW: Match retries within the authenticated account.
+    public Optional<Payment> findExistingPayment(Long userId, String idempotencyKey){
+        return paymentRepository.findByUserIdAndIdempotencyKey(userId, idempotencyKey);
     }
 }

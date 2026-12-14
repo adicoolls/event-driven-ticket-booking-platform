@@ -1,22 +1,14 @@
 package com.ticketbooking.repository;
 
-import org.springframework.data.jpa.repository.JpaRepository;
-
 import com.ticketbooking.entity.Event;
-import org.springframework.data.jpa.repository.Modifying;
+import jakarta.persistence.LockModeType;
+import java.util.Optional;
+import org.springframework.data.jpa.repository.*;
 import org.springframework.data.repository.query.Param;
-import org.springframework.data.jpa.repository.Query;
-//import java.util.List;
 
-
-
-public interface EventRepository extends JpaRepository<Event,Long> {
-    @Modifying 
-    @Query("""
-            UPDATE Event e 
-            SET e.availableSeats = e.availableSeats - 1
-            WHERE e.id = :eventId
-             AND e.availableSeats > 0
-            """)int decrementAvailableSeats( @Param("eventId") Long eventId);
+public interface EventRepository extends JpaRepository<Event, Long> {
+    // NEW: Serialize seat provisioning for the same event.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select e from Event e where e.id = :id")
+    Optional<Event> findForUpdate(@Param("id") Long id);
 }
-// parat baghu

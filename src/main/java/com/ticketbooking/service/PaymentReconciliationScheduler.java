@@ -1,17 +1,19 @@
 package com.ticketbooking.service;
+
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-
 @Component
 public class PaymentReconciliationScheduler {
-    private final PaymentReconciliationService reconciliationService;
-    public PaymentReconciliationScheduler(PaymentReconciliationService reconciliationService){
-        this.reconciliationService = reconciliationService;
+    private final PaymentReconciliationService reconciliation;
+
+    public PaymentReconciliationScheduler(PaymentReconciliationService reconciliation) {
+        this.reconciliation = reconciliation;
     }
 
-    @Scheduled(fixedDelay = 60000)
-    public void reconcilePayments(){
-        reconciliationService.reconcilePendingPayment();
+    // NEW: Run lifecycle reconciliation once a minute after the previous run finishes.
+    @Scheduled(fixedDelay = 60000, initialDelay = 60000)
+    public void reconcile() {
+        reconciliation.reconcile();
     }
 }

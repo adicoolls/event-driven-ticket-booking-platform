@@ -1,7 +1,7 @@
 package com.ticketbooking.dto;
 import jakarta.validation.constraints.NotNull;
 public class BookingRequest {
-    @NotNull(message = "User ID is required")
+    // NEW: The controller supplies the authenticated user ID.
     private Long userId;
 
     @NotNull(message = "Event ID is required")
@@ -36,10 +36,11 @@ public class BookingRequest {
     public void setSeatId(Long seatId){
         this.seatId = seatId;
     }
-    public long getEventId(){
+    // NEW: Retain a missing ID for bean validation rather than unboxing it.
+    public Long getEventId(){
         return eventId;
     }
-    public void setEventId(long eventId){
+    public void setEventId(Long eventId){
         this.eventId = eventId;
     }
 }

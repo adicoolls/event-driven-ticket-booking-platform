@@ -1,29 +1,31 @@
 package com.ticketbooking.controller;
 
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
-
-import com.ticketbooking.entity.Refund;
+import com.ticketbooking.dto.RefundView;
+import java.util.List;
 import com.ticketbooking.service.RefundService;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestParam;
+import com.ticketbooking.service.UserService;
+import java.security.Principal;
+import org.springframework.web.bind.annotation.*;
 
-@RestController 
-@RequestMapping("/api/refunds/")
+@RestController
+@RequestMapping("/api/refunds")
 public class RefundController {
-    private final RefundService refundService;
+    private final RefundService refunds;
+    private final UserService users;
 
-    public RefundController(RefundService refundService){
-        this.refundService = refundService;
+    public RefundController(RefundService refunds, UserService users) {
+        this.refunds = refunds;
+        this.users = users;
     }
- @PostMapping("/{refundId}/verify")
-    public Refund verifyRefundStatus(
-            @PathVariable Long refundId) {
 
-        return refundService.verifyRefundStatus(refundId);
+    // NEW: Limit refund verification to the payment owner.
+    @GetMapping
+    public List<RefundView> getRefunds(Principal principal) {
+        return refunds.getRefunds(users.getAuthenticatedId(principal));
     }
-    
-    
+
+    @PostMapping("/{refundId}/verify")
+    public RefundView verifyRefundStatus(@PathVariable Long refundId, Principal principal) {
+        return RefundView.from(refunds.verifyRefundStatus(refundId, users.getAuthenticatedId(principal)));
+    }
 }

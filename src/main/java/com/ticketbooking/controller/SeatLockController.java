@@ -1,37 +1,39 @@
 package com.ticketbooking.controller;
 
 import com.ticketbooking.service.SeatLockService;
+import com.ticketbooking.service.UserService;
+import java.security.Principal;
 import org.springframework.web.bind.annotation.*;
-@RestController 
+
+@RestController
 @RequestMapping("/api/seat-locks/{seatId}")
 public class SeatLockController {
-    private final SeatLockService seatLockService;
+    private final SeatLockService holds;
+    private final UserService users;
 
-    public SeatLockController(SeatLockService seatLockService){
-        this.seatLockService = seatLockService;
+    public SeatLockController(SeatLockService holds, UserService users) {
+        this.holds = holds;
+        this.users = users;
     }
 
+    // NEW: Bind a hold to the signed-in account and return conflict when the seat is held.
     @PostMapping
-    public String lockSeat(
-        @PathVariable Long seatId,
-        @RequestParam Long userId){
-            String token = seatLockService.lockSeat(seatId, userId);
-
-            if(token == null){
-                return "Seat is already locked";
-            }
-            return "Seat locked successfully. Token : " + token;
+    public SeatHold lockSeat(@PathVariable Long seatId, Principal principal) {
+        String token = holds.lockSeat(seatId, users.getAuthenticatedId(principal));
+        if (token == null) {
+            throw new IllegalStateException("Seat is already held");
         }
+        return new SeatHold(token);
+    }
 
     @DeleteMapping
-    public String releaseLock(@PathVariable Long seatId, @RequestParam String token){
-
-        Boolean released = seatLockService.releaseLock(seatId, token);
-
-        if(released){
-            return "Seat is locked released";
+    public void releaseLock(@PathVariable Long seatId, @RequestHeader("X-Seat-Hold-Token") String token, Principal principal) {
+        Long userId = users.getAuthenticatedId(principal);
+        if (!holds.isLockOwner(seatId, userId, token) || !holds.releaseLock(seatId, token)) {
+            throw new IllegalStateException("Hold is invalid or expired");
         }
+    }
 
-        return "Lock release failed. Invalid token or lock expired";
+    public record SeatHold(String token) {
     }
 }

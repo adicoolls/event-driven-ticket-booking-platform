@@ -1,28 +1,13 @@
 package com.ticketbooking.dto;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Positive;
-public class CreateEventRequest {
-    @NotBlank(message = "Event name is required")
-    private String name;
 
-    @NotBlank(message = "Location is required")
-    private String location;
+import jakarta.validation.constraints.*;
+import java.math.BigDecimal;
 
-    @Positive(message = "Available seats must be greater than zero")
-    private int availableSeats;
-
-    public String getName() {
-        // TODO Auto-generated method stub
-        throw new UnsupportedOperationException("Unimplemented method 'getName'");
-    }
-
-    public String getLocation() {
-        // TODO Auto-generated method stub
-        throw new UnsupportedOperationException("Unimplemented method 'getLocation'");
-    }
-
-    public int getAvailableSeats() {
-        // TODO Auto-generated method stub
-        throw new UnsupportedOperationException("Unimplemented method 'getAvailableSeats'");
-    }
+// NEW: Bind event input explicitly and set the server-owned ticket price.
+public record CreateEventRequest(
+        @NotBlank String name,
+        @NotBlank String location,
+        @Positive int availableSeats,
+        @NotNull @DecimalMin("0.01") @Digits(integer = 10, fraction = 2) BigDecimal ticketPrice,
+        @NotBlank @Pattern(regexp = "[A-Z]{3}") String currency) {
 }

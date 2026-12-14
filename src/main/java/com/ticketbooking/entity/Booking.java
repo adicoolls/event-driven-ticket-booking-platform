@@ -1,6 +1,8 @@
 package com.ticketbooking.entity;
 
 import jakarta.persistence.*;
+import java.math.BigDecimal;
+import java.time.Instant;
 
 @Entity
 @Table(name = "bookings")
@@ -23,6 +25,35 @@ public class Booking {
     private Seat seat;
 
     private String status;
+
+    // NEW: Persist the deadline independently of the temporary Redis hold.
+    private Instant expiresAt;
+
+    public Instant getExpiresAt() {
+        return expiresAt;
+    }
+
+    public void setExpiresAt(Instant expiresAt) {
+        this.expiresAt = expiresAt;
+    }
+
+    // NEW: Preserve the quoted ticket price through later event price changes.
+    @Column(precision = 12, scale = 2)
+    private BigDecimal quotedPrice;
+    private String quotedCurrency;
+
+    public BigDecimal getQuotedPrice() {
+        return quotedPrice;
+    }
+
+    public String getQuotedCurrency() {
+        return quotedCurrency;
+    }
+
+    public void quotePrice(BigDecimal price, String currency) {
+        quotedPrice = price;
+        quotedCurrency = currency;
+    }
 
     public Booking() {
     }

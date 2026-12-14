@@ -41,9 +41,10 @@ public class MockRefundGatewayClient implements RefundGatewayClient {
 
         String gatewayRefundId = "refund_" + UUID.randomUUID();
 
+        // NEW: Complete mock refunds by default so reconciliation can finish them locally.
         GatewayRefundResponse response = new GatewayRefundResponse(
                 gatewayRefundId,
-                "PENDING",
+                "SUCCESS",
                 amount,
                 currency
         );

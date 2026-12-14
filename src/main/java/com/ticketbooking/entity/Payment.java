@@ -6,7 +6,9 @@ import java.time.Instant;
 import jakarta.persistence.*;
 
 @Entity
-@Table(name = "payments")
+// NEW: Scope checkout retries to an account and enforce uniqueness in the database.
+@Table(name = "payments", uniqueConstraints = @UniqueConstraint(
+        name = "uk_payment_user_retry", columnNames = {"user_id", "idempotency_key"}))
 public class Payment {
 
     @Id
@@ -29,8 +31,29 @@ public class Payment {
 
     private String gatewayPaymentId;
 
+        // NEW: Enforce payment retry keys at the database boundary.
     @Column(name = "idempotency_key", length = 100)
     private String idempotencyKey;
+
+    // NEW: Track durable checkout dispatch and leave legacy records distinguishable.
+    private Boolean checkoutRequested;
+    private Boolean dispatched;
+
+    public boolean isCheckoutRequested() {
+        return Boolean.TRUE.equals(checkoutRequested);
+    }
+
+    public void setCheckoutRequested(boolean checkoutRequested) {
+        this.checkoutRequested = checkoutRequested;
+    }
+
+    public boolean isDispatched() {
+        return Boolean.TRUE.equals(dispatched);
+    }
+
+    public void setDispatched(boolean dispatched) {
+        this.dispatched = dispatched;
+    }
 
     private Instant createdAt;
     private Instant updatedAt;

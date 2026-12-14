@@ -1,120 +1,101 @@
 package com.ticketbooking.service;
+
+import com.ticketbooking.Gateway.GatewayRefundResponse;
+import com.ticketbooking.Gateway.RefundGatewayClient;
+import com.ticketbooking.dto.RefundView;
 import com.ticketbooking.entity.Payment;
+import java.util.List;
+import com.ticketbooking.entity.PaymentStatus;
 import com.ticketbooking.entity.Refund;
 import com.ticketbooking.entity.RefundStatus;
-import com.ticketbooking.Gateway.RefundGatewayClient;
+import com.ticketbooking.exception.ResourceNotFoundException;
+import com.ticketbooking.repository.PaymentRepository;
 import com.ticketbooking.repository.RefundRepository;
+import java.time.Instant;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import com.ticketbooking.Gateway.GatewayRefundResponse;
-import java.time.Instant;
 
 @Service
 public class RefundService {
+    private final RefundRepository refunds;
+    private final PaymentRepository payments;
+    private final BookingService bookings;
+    private final RefundGatewayClient gateway;
 
-    private final RefundRepository refundRepository;
-    private final RefundGatewayClient refundGatewayClient;
-
-    public RefundService(
-            RefundRepository refundRepository,
-            RefundGatewayClient refundGatewayClient) {
-
-        this.refundRepository = refundRepository;
-        this.refundGatewayClient = refundGatewayClient;
+    public RefundService(RefundRepository refunds, PaymentRepository payments, BookingService bookings,
+            RefundGatewayClient gateway) {
+        this.refunds = refunds;
+        this.payments = payments;
+        this.bookings = bookings;
+        this.gateway = gateway;
     }
 
+    // NEW: Commit a refund record for a paid cancellation before contacting the refund gateway.
     @Transactional
-    public Refund initiateRefund(Payment payment) {
-
-        // Step 1: Validate the payment
-        if (payment == null) {
-            throw new IllegalArgumentException("Payment cannot be null");
+    public void queueRefund(Long paymentId) {
+        Payment payment = payments.findById(paymentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Payment not found"));
+        bookings.findForUpdate(payment.getBooking().getId());
+        if (payment.getStatus() != PaymentStatus.SUCCESS
+                || !"CANCELLED".equals(payment.getBooking().getStatus())) {
+            return;
         }
-
-        if (payment.getPaymentId() == null) {
-            throw new IllegalArgumentException(
-                    "Payment must be saved before initiating a refund");
+        if (refunds.findByPayment_PaymentId(paymentId).isPresent()) {
+            return;
         }
-
-        if (payment.getStatus() != com.ticketbooking.entity.PaymentStatus.SUCCESS) {
-            throw new IllegalStateException(
-                    "Only successful payments can be refunded");
-        }
-
-        // Step 2: Prevent duplicate refund records
-        Refund existingRefund = refundRepository.findByPayment_PaymentId(payment.getPaymentId())
-                .orElse(null);
-
-        if (existingRefund != null) {
-            return existingRefund;
-        }
-
-        // Step 3: Create the refund record
         Refund refund = new Refund();
-
         refund.setPayment(payment);
         refund.setAmount(payment.getExpectedAmount());
         refund.setCurrency(payment.getCurrency());
         refund.setStatus(RefundStatus.PENDING);
         refund.setCreatedAt(Instant.now());
-
-        // Step 4: Save the refund before contacting the gateway
-        refund = refundRepository.save(refund);
-
-        // Step 5: Request the refund from the payment gateway
-        String gatewayRefundId = refundGatewayClient.requestRefund(
-                payment.getGatewayPaymentId(),
-                payment.getExpectedAmount(),
-                payment.getCurrency(),
-                refund.getId().toString());
-
-        // Step 6: Store the gateway refund reference
-        refund.setGatewayRefundId(gatewayRefundId);
-
-        return refundRepository.save(refund);
+        refunds.save(refund);
     }
 
+    // NEW: Let customers discover their automatically queued refunds and their current status.
+    @Transactional(readOnly = true)
+    public List<RefundView> getRefunds(Long userId) {
+        return refunds.findByPaymentUserIdOrderByIdDesc(userId).stream().map(RefundView::from).toList();
+    }
+
+    // NEW: Use the persisted refund ID as a stable gateway retry key.
     @Transactional
-    public Refund verifyRefundStatus(Long refundId) {
-        // 1 find the refund in mysql
-        Refund refund = refundRepository.findById(refundId)
-                .orElseThrow(() -> new IllegalArgumentException("Refund not found"));
+    public Refund verifyRefundStatus(Long refundId, Long userId) {
+        Refund refund = refunds.findForUpdate(refundId)
+                .orElseThrow(() -> new ResourceNotFoundException("Refund not found"));
+        if (userId != null && !refund.getPayment().getUser().getId().equals(userId)) {
+            throw new ResourceNotFoundException("Refund not found");
+        }
+        if (refund.getStatus() != RefundStatus.PENDING) {
+            return refund;
+        }
 
-        // 2.get gateway refund ID
         String gatewayId = refund.getGatewayRefundId();
-
         if (gatewayId == null || gatewayId.isBlank()) {
-            throw new IllegalStateException("Gateway refund id is missing");
+            gatewayId = gateway.requestRefund(refund.getPayment().getGatewayPaymentId(),
+                    refund.getAmount(), refund.getCurrency(), refund.getId().toString());
+            if (gatewayId == null || gatewayId.isBlank()) {
+                throw new IllegalStateException("Refund gateway did not return a reference");
+            }
+            refund.setGatewayRefundId(gatewayId);
+            refund.setUpdatedAt(Instant.now());
+            return refund;
         }
-        // 3. check refund status with gateway
-        GatewayRefundResponse response = refundGatewayClient.getRefundStatus(gatewayId);
 
-        if (response == null) {
-            throw new IllegalStateException("empty gateway response");
-
+        GatewayRefundResponse response = gateway.getRefundStatus(gatewayId);
+        if (response == null || !gatewayId.equals(response.getGatewayRefundId())
+                || response.getAmount() == null || response.getAmount().compareTo(refund.getAmount()) != 0
+                || !refund.getCurrency().equalsIgnoreCase(response.getCurrency())) {
+            throw new IllegalStateException("Refund gateway details do not match");
         }
-        // 4. validate gateway response
-        if (!gatewayId.equals(response.getGatewayRefundId())
-                || response.getAmount() == null
-                || response.getAmount().compareTo(refund.getAmount()) != 0
-                || response.getCurrency() == null
-                || !response.getCurrency().equalsIgnoreCase(
-                        refund.getCurrency())) {
-            throw new IllegalStateException("Refund details missing");
-        }
-        // 5. update the refund status
-        String status = response.getStatus();
-        if ("PENDING".equals(status)) {
-            refund.setStatus(RefundStatus.PENDING);
-        } else if ("SUCCESS".equals(status)) {
+        if ("SUCCESS".equalsIgnoreCase(response.getStatus())) {
             refund.setStatus(RefundStatus.SUCCESS);
-        } else if ("FAILED".equals(status)) {
+        } else if ("FAILED".equalsIgnoreCase(response.getStatus())) {
             refund.setStatus(RefundStatus.FAILED);
-        } else {
+        } else if (!"PENDING".equalsIgnoreCase(response.getStatus())) {
             throw new IllegalStateException("Unknown refund status");
         }
-        // 6.save updated refund
         refund.setUpdatedAt(Instant.now());
-        return refundRepository.save(refund);
+        return refund;
     }
 }

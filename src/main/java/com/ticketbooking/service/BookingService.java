@@ -2,199 +2,125 @@ package com.ticketbooking.service;
 
 import com.ticketbooking.dto.BookingRequest;
 import com.ticketbooking.entity.Booking;
-import com.ticketbooking.entity.Event;
 import com.ticketbooking.entity.Seat;
 import com.ticketbooking.entity.User;
-import com.ticketbooking.service.SeatLockService;
+import com.ticketbooking.exception.ResourceNotFoundException;
 import com.ticketbooking.repository.BookingRepository;
-import com.ticketbooking.repository.EventRepository;
 import com.ticketbooking.repository.SeatRepository;
 import com.ticketbooking.repository.UserRepository;
-import org.springframework.stereotype.Service;
-import com.ticketbooking.exception.ResourceNotFoundException;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import com.ticketbooking.service.BookingService;
 
 @Service
 public class BookingService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(BookingService.class);
+    private static final Duration CHECKOUT_WINDOW = Duration.ofMinutes(15);
+    private final BookingRepository bookings;
+    private final UserRepository users;
+    private final SeatRepository seats;
+    private final SeatLockService holds;
 
-    private final BookingRepository bookingRepository;
-    private final UserRepository userRepository;
-    private final EventRepository eventRepository;
-    private final SeatRepository seatRepository;
-    private final SeatLockService seatLockService;
-
-    public BookingService(
-            BookingRepository bookingRepository,
-            UserRepository userRepository,
-            EventRepository eventRepository,
-            SeatRepository seatRepository,
-            SeatLockService seatLockService) {
-
-        this.bookingRepository = bookingRepository;
-        this.userRepository = userRepository;
-        this.eventRepository = eventRepository;
-        this.seatRepository = seatRepository;
-        this.seatLockService = seatLockService;
+    public BookingService(BookingRepository bookings, UserRepository users, SeatRepository seats, SeatLockService holds) {
+        this.bookings = bookings;
+        this.users = users;
+        this.seats = seats;
+        this.holds = holds;
     }
 
-    // Create a new booking
+    // NEW: Persist a checkout deadline and let the seat row be the source of inventory.
     @Transactional
     public Booking createBooking(BookingRequest request) {
-
-        User user = userRepository.findById(request.getUserId())
+        User user = users.findById(request.getUserId())
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
-
-        Event event = eventRepository.findById(request.getEventId())
-                .orElseThrow(() -> new ResourceNotFoundException("Event not found"));
-
-        Seat seat = seatRepository.findByIdForUpdate(
-                request.getSeatId()).orElseThrow(() -> new ResourceNotFoundException("Seat not found"));
-
-        
-          if(seat.getEvent() == null || 
-          !seat.getEvent().getId().equals(event.getId())){
-            throw new IllegalArgumentException(
-                "seat does not belong to the requested event"
-            );
-          }
-
-        // verify Redis lock ownership
-        boolean isOwner = seatLockService.isLockOwner(
-                request.getSeatId(),
-                request.getToken());
-
-        if (!isOwner) {
-            throw new RuntimeException("Invalid or expired seat lock");
+        Seat seat = seats.findByIdForUpdate(request.getSeatId())
+                .orElseThrow(() -> new ResourceNotFoundException("Seat not found"));
+        if (seat.getEvent() == null || !seat.getEvent().getId().equals(request.getEventId())) {
+            throw new IllegalArgumentException("Seat does not belong to the requested event");
+        }
+        if (!holds.isLockOwner(seat.getId(), user.getId(), request.getToken())) {
+            throw new IllegalStateException("Invalid or expired seat hold");
         }
         if (seat.isBooked()) {
-            throw new RuntimeException("Seat is already booked");
+            throw new IllegalStateException("Seat is already booked");
         }
-
-       //mark seat as booked
-       seat.setBooked(true);
-
-       // automatically decrement available seats
-
-       int updatedRows = eventRepository.decrementAvailableSeats(request.getEventId());
-
-       if(updatedRows == 0){
-          throw new RuntimeException("No seats available");
-       }
-
-        // Create booking
+        seat.setBooked(true);
         Booking booking = new Booking();
-
         booking.setUser(user);
-        booking.setEvent(event);
+        booking.setEvent(seat.getEvent());
         booking.setSeat(seat);
         booking.setStatus("PENDING");
-// dada la kalala nahi 
-        // Save changes
-        seatRepository.save(seat);
-        eventRepository.save(event);
-
-        Booking savedBooking = bookingRepository.save(booking);
-
-        // Release the Redis lock after the database transaction completes
-        TransactionSynchronizationManager.registerSynchronization(
-                new TransactionSynchronization() {
-                    @Override
-                    public void afterCompletion(int status) {
-                        seatLockService.releaseLock(
-                                request.getSeatId(),
-                                request.getToken());
-                    }
-                });
-      // anup kaka referred transition outbox by kafka
-        return savedBooking;
+        // NEW: Snapshot the ticket price the customer sees with this reservation.
+        booking.quotePrice(seat.getEvent().getTicketPrice(), seat.getEvent().getCurrency());
+        booking.setExpiresAt(Instant.now().plus(CHECKOUT_WINDOW));
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                try {
+                    holds.releaseLock(seat.getId(), request.getToken());
+                } catch (org.springframework.dao.DataAccessException exception) {
+                    log.warn("Could not release seat hold for booking {}", booking.getId(), exception);
+                }
+            }
+        });
+        return bookings.save(booking);
     }
 
-    // Get all bookings
-    public List<Booking> getAllBookings() {
-        return bookingRepository.findAll();
+    // NEW: Scope reads and cancellation to the booking owner.
+    public List<Booking> getAllBookings(Long userId) {
+        return bookings.findByUserId(userId);
     }
 
-    // Get booking by ID
-    public Booking getBookingById(Long id) {
-        return bookingRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Booking not found"));
+    public Booking getBookingById(Long id, Long userId) {
+        return requireOwner(bookings.findById(id).orElseThrow(this::bookingNotFound), userId);
     }
 
-    // Cancel booking
-    public Booking cancelBooking(Long id) {
+    @Transactional
+    public Booking cancelBooking(Long id, Long userId) {
+        Booking booking = requireOwner(findForUpdate(id), userId);
+        return cancelLockedBooking(booking);
+    }
 
-        Booking booking = bookingRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Booking not found"));
-
-        Seat seat = booking.getSeat();
-        Event event = booking.getEvent();
-
-        if ("CANCELLED".equals(booking.getStatus())) {
-            throw new RuntimeException("Booking is already cancelled");
+    // NEW: Expiration, payment verification and cancellation share the same locked transition.
+    @Transactional
+    public void expireBooking(Long id) {
+        Booking booking = findForUpdate(id);
+        if (isExpired(booking)) {
+            cancelLockedBooking(booking);
         }
-        
-
-        // Make seat available again
-        seat.setBooked(false);
-
-        // Increase available seats
-        event.setAvailableSeats(event.getAvailableSeats() + 1);
-
-        // Change booking status
-        booking.setStatus("CANCELLED");
-
-        // Save changes
-        seatRepository.save(seat);
-        eventRepository.save(event);
-
-        return bookingRepository.save(booking);
     }
 
-    // cancel pending booking
+    public Booking findForUpdate(Long id) {
+        return bookings.findForUpdate(id).orElseThrow(this::bookingNotFound);
+    }
 
-    @Transactional 
-    public Booking cancelPendingBooking(Long id){
-        Booking booking = bookingRepository.findById(id)
-                .orElseThrow(() -> 
-                  new ResourceNotFoundException("booking not found"));
-
-        if(!"PENDING".equals(booking.getStatus())){
-            throw new IllegalStateException(
-                "Only pending bookings can be cancelled after the payment failure"
-            );
+    public Booking requireOwner(Booking booking, Long userId) {
+        if (!booking.getUser().getId().equals(userId)) {
+            throw bookingNotFound();
         }
-
-        Seat seat = booking.getSeat();
-        Event event = booking.getEvent();
-
-        seat.setBooked(false);
-
-        event.setAvailableSeats(event.getAvailableSeats() + 1);
-
-        booking.setStatus("CANCELLED");
-        seatRepository.save(seat);
-        eventRepository.save(event);
-
-        return bookingRepository.save(booking);
+        return booking;
     }
 
-    @Transactional 
-    public Booking confirmPendingBooking(Long id){
-        Booking booking = bookingRepository.findById(id)
-               .orElseThrow(() ->
-                      new  ResourceNotFoundException("booking not found"));
+    public boolean isExpired(Booking booking) {
+        return "PENDING".equals(booking.getStatus())
+                && (booking.getExpiresAt() == null || !booking.getExpiresAt().isAfter(Instant.now()));
+    }
 
-       if(!"PENDING".equals(booking.getStatus())){
-        throw new IllegalStateException(
-            "Only pending bookings can be confirmed"
-        );
-       }
-        booking.setStatus("CONFIRMED");
+    Booking cancelLockedBooking(Booking booking) {
+        if (!"CANCELLED".equals(booking.getStatus())) {
+            Seat seat = seats.findByIdForUpdate(booking.getSeat().getId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Seat not found"));
+            seat.setBooked(false);
+            booking.setStatus("CANCELLED");
+        }
+        return booking;
+    }
 
-        return bookingRepository.save(booking);
+    private ResourceNotFoundException bookingNotFound() {
+        return new ResourceNotFoundException("Booking not found");
     }
 }

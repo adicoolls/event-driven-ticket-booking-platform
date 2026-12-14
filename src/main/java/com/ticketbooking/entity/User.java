@@ -10,7 +10,10 @@ public class User {
     private Long id;
 
     private String name;
+    // NEW: Enforce one account per email and omit credentials from API responses.
+    @Column(unique = true)
     private String email;
+    @com.fasterxml.jackson.annotation.JsonProperty(access = com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY)
     private String password;
 
     public User(){

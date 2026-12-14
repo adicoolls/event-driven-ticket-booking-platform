@@ -1,33 +1,43 @@
 package com.ticketbooking.controller;
 
+import com.ticketbooking.dto.PaymentRequest;
+import com.ticketbooking.dto.PaymentView;
 import com.ticketbooking.entity.Payment;
+import com.ticketbooking.service.PaymentCheckoutService;
 import com.ticketbooking.service.PaymentService;
-import org.springframework.http.ResponseEntity;
+import com.ticketbooking.service.UserService;
+import jakarta.validation.Valid;
+import java.security.Principal;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 
-@RestController 
+@RestController
 @RequestMapping("/api/payments")
 public class PaymentController {
-     private final PaymentService paymentService;
+    private final PaymentCheckoutService checkout;
+    private final PaymentService payments;
+    private final UserService users;
 
-     public PaymentController(PaymentService paymentService){
-        this.paymentService = paymentService;
-     }
+    public PaymentController(PaymentCheckoutService checkout, PaymentService payments, UserService users) {
+        this.checkout = checkout;
+        this.payments = payments;
+        this.users = users;
+    }
 
-     // create a payment
-     @PostMapping
-     public ResponseEntity<Payment> create(@RequestBody Payment payment){
-           Payment createdPayment = paymentService.createPayment(payment);
-           return ResponseEntity.ok(createdPayment);
-     }
+    // NEW: Accept checkout input and verify the durable attempt under the authenticated account.
+    @PostMapping
+    public PaymentView create(@Valid @RequestBody PaymentRequest request, Principal principal) {
+        Long userId = users.getAuthenticatedId(principal);
+        Payment payment = checkout.createAttempt(request, userId);
+        return verifyPayment(payment.getPaymentId(), userId);
+    }
 
-     // verify a payment
-     @PostMapping("{paymentId}/verify")
-     public ResponseEntity<Payment> verify(@PathVariable Long paymentId){
-        Payment verifiedPayment = paymentService.verifyPayment(paymentId);
-        return ResponseEntity.ok(verifiedPayment);
-     }
+    @PostMapping("/{paymentId}/verify")
+    public PaymentView verify(@PathVariable Long paymentId, Principal principal) {
+        return verifyPayment(paymentId, users.getAuthenticatedId(principal));
+    }
 
+    private PaymentView verifyPayment(Long paymentId, Long userId) {
+        payments.prepareVerification(paymentId, userId);
+        return PaymentView.from(payments.verifyPayment(paymentId, userId));
+    }
 }

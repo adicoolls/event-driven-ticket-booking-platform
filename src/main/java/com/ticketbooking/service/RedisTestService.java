@@ -3,7 +3,7 @@ package com.ticketbooking.service;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
 
-import jakarta.annotation.PostConstruct;
+
 
 @Service
 public class RedisTestService {
@@ -13,7 +13,7 @@ public class RedisTestService {
     public RedisTestService(RedisTemplate<String, String> redisTemplate) {
         this.redisTemplate = redisTemplate;
     }
-@PostConstruct
+// NEW: Keep the development probe callable without writing a key during app startup.
 public void runTest() {
     testRedis();
 }
